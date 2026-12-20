@@ -11,6 +11,13 @@ class ScrollToTopView: UIScrollView, UIScrollViewDelegate {
         self.delegate = self
         self.scrollsToTop = true
         self.contentInsetAdjustmentBehavior = .never
+        // VoiceOver reads a scroll view's indicators as elements ("Vertical scroll bar"). This one lies over the status
+        // bar, at the top of the window, so its indicator was the first element of every screen, next to the status
+        // bar. The view only catches the status bar tap, which reaches it through `scrollsToTop` and needs no element.
+        self.showsVerticalScrollIndicator = false
+        self.showsHorizontalScrollIndicator = false
+        self.isAccessibilityElement = false
+        self.accessibilityElementsHidden = true
         if #available(iOS 17.0, *) {
             self.allowsKeyboardScrolling = false
         }
