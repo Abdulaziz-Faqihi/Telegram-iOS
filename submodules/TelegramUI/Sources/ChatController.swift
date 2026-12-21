@@ -6055,6 +6055,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         controllerInteraction.feedForwardHeaderTapped = { [weak self] messageId in
             self?.chatDisplayNode.historyNode.reportFeedForwardHeaderTap(messageId: messageId)
         }
+        controllerInteraction.forwardMessagesForAccessibility = { [weak self] messageIds in
+            self?.forwardMessages(messageIds: messageIds)
+        }
         controllerInteraction.requestWalletTransferArrival = { [weak self] message in
             self?.walletTransferAnimationCoordinator().requestArrival(message)
         }

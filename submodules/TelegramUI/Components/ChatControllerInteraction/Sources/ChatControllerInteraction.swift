@@ -387,6 +387,8 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
     public var feedMentionTapped: ((EngineMessage.Id) -> Void)?
     /// This message's forward header opened its source (reads.md §5: `open_channel` of a source channel).
     public var feedForwardHeaderTapped: ((EngineMessage.Id) -> Void)?
+    /// VoiceOver's "Forward" action on a message: forwards these messages (an album's all), as the message menu does.
+    public var forwardMessagesForAccessibility: (([EngineMessage.Id]) -> Void)?
     
     private var isOpeningMediaValue: Bool = false
     public var isOpeningMedia: Bool {

@@ -6610,16 +6610,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         self.messageAccessibilityArea.accessibilityHint = accessibilityData.hint
         self.messageAccessibilityArea.accessibilityTraits = accessibilityData.traits
         // A text's links come first, one action each (named by the link's text, as `applyAccessibilityText` names them),
-        // so that every link can be opened, not only a message's single one.
-        var customActions: [UIAccessibilityCustomAction] = accessibilityData.links.map { link -> UIAccessibilityCustomAction in
-            return UIAccessibilityCustomAction(name: link.text, actionHandler: { [weak self] _ in
-                guard let self, let item = self.item else {
-                    return false
-                }
-                item.controllerInteraction.openUrl(ChatControllerInteraction.OpenUrl(url: link.url, concealed: link.concealed, external: false, message: item.content.firstMessage))
-                return true
-            })
-        }
+        // so that every link, mention and hashtag can be opened, in a short message as in a long one.
+        var customActions: [UIAccessibilityCustomAction] = self.accessibilityLinkCustomActions(accessibilityData.links)
         if let messageActions = accessibilityData.customActions {
             customActions.append(contentsOf: messageActions.map({ action -> UIAccessibilityCustomAction in
                 return ChatMessageAccessibilityCustomAction(name: action.name, target: self, selector: #selector(self.performLocalAccessibilityCustomAction(_:)), action: action.action)
@@ -6648,6 +6640,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                         }
                         item.controllerInteraction.openMessageContextMenu(item.message, false, self, subFrame, nil, nil)
                     }
+                case .react, .copy, .forward, .translate:
+                    let _ = self.performCommonAccessibilityCustomAction(action.action)
             }
         }
     }

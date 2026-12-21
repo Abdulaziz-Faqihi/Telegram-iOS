@@ -67,6 +67,11 @@ private let fileSizeFormatter: ByteCountFormatter = {
 public enum ChatMessageAccessibilityCustomActionType {
     case reply
     case options
+    /// The default reaction, set or taken back, as a double tap does.
+    case react
+    case copy
+    case forward
+    case translate
 }
 
 public final class ChatMessageAccessibilityCustomAction: UIAccessibilityCustomAction {
@@ -79,12 +84,21 @@ public final class ChatMessageAccessibilityCustomAction: UIAccessibilityCustomAc
     }
 }
 
-/// A link of a message's text, as VoiceOver offers it: `concealed` as a tap on it would be (a text link whose text is not
-/// its URL asks before opening).
+/// A link of a message's text, as VoiceOver offers it: a URL (`concealed` as a tap on it would be: a text link whose text
+/// is not its URL asks before opening), an e-mail address, a mention, a hashtag or a bot command.
 public struct ChatMessageAccessibilityLink {
+    public enum Target {
+        case url(String, concealed: Bool)
+        /// An @username, as written.
+        case mention(String)
+        /// A mention by name (`TextMention`).
+        case peer(EnginePeer.Id)
+        case hashtag(peerName: String?, hashtag: String)
+        case botCommand(String)
+    }
+    
     public let text: String
-    public let url: String
-    public let concealed: Bool
+    public let target: Target
 }
 
 public final class ChatMessageAccessibilityData {
@@ -96,8 +110,9 @@ public final class ChatMessageAccessibilityData {
     public let singleUrl: String?
     /// Whether opening `singleUrl` asks first, as a tap on it does.
     public let singleUrlConcealed: Bool
-    /// The text's links (URLs and text links) when there are several: one VoiceOver custom action each, named by the
-    /// link's text. A single link is `singleUrl`, opened by activating the message.
+    /// The text's links (URLs, text links, e-mail addresses, mentions, hashtags, bot commands): one VoiceOver custom
+    /// action each, named by the link's text, in a short message as in a long one. A message whose only link is a URL
+    /// also opens it on activation (`singleUrl`).
     public let links: [ChatMessageAccessibilityLink]
     
     public init(item: ChatMessageItem, isSelected: Bool?) {
@@ -561,18 +576,52 @@ public final class ChatMessageAccessibilityData {
                     switch entity.type {
                         case .Url:
                             if let rawText, let text {
-                                links.append(ChatMessageAccessibilityLink(text: text, url: rawText, concealed: !doesUrlMatchText(url: rawText, text: rawText, fullText: item.message.text)))
+                                links.append(ChatMessageAccessibilityLink(text: text, target: .url(rawText, concealed: !doesUrlMatchText(url: rawText, text: rawText, fullText: item.message.text))))
                             }
                         case let .TextUrl(url):
-                            links.append(ChatMessageAccessibilityLink(text: text ?? url, url: url, concealed: !doesUrlMatchText(url: url, text: rawText ?? "", fullText: item.message.text)))
+                            links.append(ChatMessageAccessibilityLink(text: text ?? url, target: .url(url, concealed: !doesUrlMatchText(url: url, text: rawText ?? "", fullText: item.message.text))))
+                        case .Email:
+                            if let text {
+                                links.append(ChatMessageAccessibilityLink(text: text, target: .url("mailto:\(text)", concealed: false)))
+                            }
+                        case .Mention:
+                            if let text {
+                                links.append(ChatMessageAccessibilityLink(text: text, target: .mention(text)))
+                            }
+                        case let .TextMention(peerId):
+                            if let text {
+                                links.append(ChatMessageAccessibilityLink(text: text, target: .peer(peerId)))
+                            }
+                        case .Hashtag:
+                            // "#tag@channel" searches the channel, as the text's own attribute does
+                            // (`stringWithAppliedEntities`).
+                            if let text {
+                                var hashtag = text
+                                var peerName: String?
+                                let components = text.components(separatedBy: "@")
+                                if components.count == 2, let first = components.first, let last = components.last, !first.isEmpty, !last.isEmpty {
+                                    hashtag = first
+                                    peerName = last
+                                }
+                                links.append(ChatMessageAccessibilityLink(text: text, target: .hashtag(peerName: peerName, hashtag: hashtag)))
+                            }
+                        case .BotCommand:
+                            if let text {
+                                links.append(ChatMessageAccessibilityLink(text: text, target: .botCommand(text)))
+                            }
                         default:
                             break
                     }
                 }
-                if links.count == 1 {
-                    singleUrl = links[0].url
-                    singleUrlConcealed = links[0].concealed
-                    links = []
+                let urlLinks = links.compactMap { link -> (String, Bool)? in
+                    if case let .url(url, concealed) = link.target {
+                        return (url, concealed)
+                    }
+                    return nil
+                }
+                if links.count == 1, let first = urlLinks.first {
+                    singleUrl = first.0
+                    singleUrlConcealed = first.1
                 }
             } else if let attribute = attribute as? ReplyMessageAttribute, let replyMessage = item.message.associatedMessages[attribute.messageId] {
                 var replyLabel: String
@@ -639,6 +688,27 @@ public final class ChatMessageAccessibilityData {
             
             if canReply {
                 customActions.append(ChatMessageAccessibilityCustomAction(name: item.presentationData.strings.VoiceOver_MessageContextReply, target: nil, selector: #selector(self.noop), action: .reply))
+            }
+            // The message menu's common actions, one swipe away instead of behind "Open message menu".
+            let actionMessage = item.content.firstMessage
+            if canAddMessageReactions(message: EngineMessage(actionMessage)) {
+                var reactionName = item.presentationData.strings.Notification_LockScreenReactionPlaceholder
+                if let defaultReaction = item.associatedData.defaultReaction, case let .builtin(emoji) = defaultReaction {
+                    reactionName = "\(reactionName) \(emoji)"
+                }
+                customActions.append(ChatMessageAccessibilityCustomAction(name: reactionName, target: nil, selector: #selector(self.noop), action: .react))
+            }
+            let isSecretChat = actionMessage.id.peerId.namespace == Namespaces.Peer.SecretChat
+            let isCopyProtected = item.associatedData.isCopyProtectionEnabled || actionMessage.isCopyProtected()
+            let hasText = !actionMessage.text.isEmpty && actionMessage.richText == nil
+            if hasText && !isCopyProtected {
+                customActions.append(ChatMessageAccessibilityCustomAction(name: item.presentationData.strings.Conversation_ContextMenuCopy, target: nil, selector: #selector(self.noop), action: .copy))
+            }
+            if actionMessage.id.namespace == Namespaces.Message.Cloud && !isSecretChat && !isCopyProtected && !actionMessage.containsSecretMedia && !actionMessage.media.contains(where: { $0 is TelegramMediaAction || $0 is TelegramMediaExpiredContent }) {
+                customActions.append(ChatMessageAccessibilityCustomAction(name: item.presentationData.strings.VoiceOver_MessageContextForward, target: nil, selector: #selector(self.noop), action: .forward))
+            }
+            if hasText && !isSecretChat {
+                customActions.append(ChatMessageAccessibilityCustomAction(name: item.presentationData.strings.Conversation_ContextMenuTranslate, target: nil, selector: #selector(self.noop), action: .translate))
             }
             customActions.append(ChatMessageAccessibilityCustomAction(name: item.presentationData.strings.VoiceOver_MessageContextOpenMessageMenu, target: nil, selector: #selector(self.noop), action: .options))
         }
@@ -755,6 +825,68 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     
     open func updateAccessibilityData(_ accessibilityData: ChatMessageAccessibilityData) {
         self.accessibilityData = accessibilityData
+    }
+    
+    /// VoiceOver: the custom actions for the message's links (`ChatMessageAccessibilityData.links`), each doing what a tap
+    /// on that link does.
+    public func accessibilityLinkCustomActions(_ links: [ChatMessageAccessibilityLink]) -> [UIAccessibilityCustomAction] {
+        return links.map { link -> UIAccessibilityCustomAction in
+            return UIAccessibilityCustomAction(name: link.text, actionHandler: { [weak self] _ in
+                guard let self, let item = self.item else {
+                    return false
+                }
+                switch link.target {
+                case let .url(url, concealed):
+                    item.controllerInteraction.openUrl(ChatControllerInteraction.OpenUrl(url: url, concealed: concealed, external: false, message: item.content.firstMessage))
+                case let .mention(name):
+                    item.controllerInteraction.feedMentionTapped?(item.message.id)
+                    item.controllerInteraction.openPeerMention(name, nil)
+                case let .peer(peerId):
+                    item.controllerInteraction.feedMentionTapped?(item.message.id)
+                    let _ = (item.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+                    |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
+                        guard let self, let item = self.item, let peer else {
+                            return
+                        }
+                        item.controllerInteraction.openPeer(peer, .chat(textInputState: nil, subject: nil, peekData: nil), nil, .default)
+                    })
+                case let .hashtag(peerName, hashtag):
+                    item.controllerInteraction.openHashtag(peerName, hashtag)
+                case let .botCommand(command):
+                    item.controllerInteraction.sendBotCommand(item.message.id, command)
+                }
+                return true
+            })
+        }
+    }
+    
+    /// VoiceOver: performs the message-menu actions every message item offers (react, copy, forward, translate); false
+    /// for the ones an item handles itself (reply, options).
+    public func performCommonAccessibilityCustomAction(_ action: ChatMessageAccessibilityCustomActionType) -> Bool {
+        guard let item = self.item else {
+            return false
+        }
+        let message = item.content.firstMessage
+        switch action {
+        case .reply, .options:
+            return false
+        case .react:
+            item.controllerInteraction.updateMessageReaction(message, .default, false, nil)
+            return true
+        case .copy:
+            let entities = message.textEntitiesAttribute?.entities ?? []
+            item.controllerInteraction.performTextSelectionAction(message, true, chatInputStateStringWithAppliedEntities(message.text, entities: entities), entities, .copy)
+            UIAccessibility.post(notification: .announcement, argument: item.presentationData.strings.Conversation_TextCopied)
+            return true
+        case .forward:
+            item.controllerInteraction.forwardMessagesForAccessibility?(item.content.map { $0.0.id })
+            return true
+        case .translate:
+            let entities = message.textEntitiesAttribute?.entities
+            let isCopyProtected = item.associatedData.isCopyProtectionEnabled || message.isCopyProtected()
+            item.controllerInteraction.performTextSelectionAction(message, !isCopyProtected, NSAttributedString(string: message.text), entities, .translate)
+            return true
+        }
     }
     
     override open func layoutForParams(_ params: ListViewItemLayoutParams, item: ListViewItem, neighbors: ListViewItemNeighbors) {
