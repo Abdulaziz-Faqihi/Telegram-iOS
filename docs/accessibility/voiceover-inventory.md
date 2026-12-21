@@ -323,6 +323,23 @@ navigation bar and title panels keep UIKit's order; the input panel stays on the
 zero-size elements are dropped). The chat's own VoiceOver pass should remove the opt-out and order the container
 explicitly (navigation bar, pinned panel, history, input).
 
+**2026-12-21: the container's order.** The opt-out moved from `contentContainerNode` to its children, and
+`ChatNodeContainer.accessibilityElements` lists them: the navigation bar (back, the title with name and status, the
+profile button, the pinned and other title panels), the floating topics panel, then the rest in subview order (history,
+navigate buttons, overlay context panels, …). Each child keeps UIKit's own order inside, as before. Reported on a device
+(user, App Store build): the name and status were not read first, and the profile button came between messages
+("sometimes messages before it and after it"): under one opt-out UIKit sorted the navigation bar's elements together
+with the messages behind the translucent bar. The history and navigation bar are flagged when added, so touch
+exploration finds them flagged too; in the overlay chat mode the history leaves the container and goes back to the
+collector, as before. Not yet checked on a device or simulator.
+
+**2026-12-21: swipe in a chat, any element.** Reported on a device: the swipe through a chat still stopped and needed a
+three-finger scroll. The list-swipe fix below scrolled only when a message's own element (or an
+`AccessibilityAreaNode`) was focused; a button inside a message (Share, a reaction, an inline keyboard button, a file's
+or poll's buttons) told no one. `CoreListChatHistoryBackend` now also listens to VoiceOver's focus notification and
+scrolls in the row of any focused element inside it, with that element's frame; the same row reported twice keeps the
+direction of travel (it used to count as forward). Not yet checked on a device.
+
 ## Chat VoiceOver (issue #166, 2026-11-05)
 
 Checked on the iPhone 18 Pro simulator (a real account: looked only; nothing selected, sent or forwarded), launched with

@@ -274,7 +274,8 @@ public extension AccessibilityAreaNode {
 /// added to shared components for the screen sweeps (a button reading its shown text, links as custom actions) keep their
 /// old result there.
 ///
-/// Boundary: today only `ChatControllerNode.contentContainerNode` sets the flag, so this covers the chat's history, its
+/// Boundary: today only the children of `ChatControllerNode.contentContainerNode` set the flag (the container lists them
+/// itself, navigation bar first: `ChatNodeContainer.accessibilityElements`), so this covers the chat's history, its
 /// navigation bar with the title accessory panels (business link, managing bot), the navigate buttons and the overlay
 /// context panels. The input-panel area (`inputPanelContainerNode`, `inputContextPanelContainer`, the panels that replace
 /// the input such as tag search or "Premium required") lies outside it, on the new collector like the rest of the app:

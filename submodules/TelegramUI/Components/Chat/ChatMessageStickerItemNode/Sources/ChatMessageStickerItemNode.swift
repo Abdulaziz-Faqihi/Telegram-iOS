@@ -415,13 +415,13 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
         self.messageAccessibilityArea.accessibilityValue = accessibilityData.value
         self.messageAccessibilityArea.accessibilityHint = accessibilityData.hint
         self.messageAccessibilityArea.accessibilityTraits = accessibilityData.traits
-        if let customActions = accessibilityData.customActions {
-            self.messageAccessibilityArea.accessibilityCustomActions = customActions.map({ action -> UIAccessibilityCustomAction in
+        var customActions = self.accessibilityLinkCustomActions(accessibilityData.links)
+        if let messageActions = accessibilityData.customActions {
+            customActions.append(contentsOf: messageActions.map({ action -> UIAccessibilityCustomAction in
                 return ChatMessageAccessibilityCustomAction(name: action.name, target: self, selector: #selector(self.performLocalAccessibilityCustomAction(_:)), action: action.action)
-            })
-        } else {
-            self.messageAccessibilityArea.accessibilityCustomActions = nil
+            }))
         }
+        self.messageAccessibilityArea.accessibilityCustomActions = customActions.isEmpty ? nil : customActions
     }
     
     @objc private func performLocalAccessibilityCustomAction(_ action: UIAccessibilityCustomAction) {
@@ -435,6 +435,8 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                     if let item = self.item {
                         item.controllerInteraction.openMessageContextMenu(item.message, false, self, self.imageNode.frame, nil, nil)
                     }
+                case .react, .copy, .forward, .translate:
+                    let _ = self.performCommonAccessibilityCustomAction(action.action)
             }
         }
     }

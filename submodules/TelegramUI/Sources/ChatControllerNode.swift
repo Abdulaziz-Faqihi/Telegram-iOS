@@ -154,8 +154,50 @@ class ChatNodeContainer: ASDisplayNode {
         return self
     }
     
+    /// VoiceOver: the child views read first, in this order (the navigation bar with the chat's name, status and
+    /// profile button, then the topics panel). Views that are not children of this container are skipped.
+    var accessibilityLeadingViews: () -> [UIView] = { [] }
+    
     override init() {
         super.init()
+    }
+    
+    // VoiceOver: the history, the navigation bar and its accessory panels all start at the top of the screen, so neither
+    // ASDK's frame-sorted collector nor UIKit's geometric order puts the navigation bar first: the collector read it
+    // after the whole history, UIKit's order mixed its profile button in among the messages. This container lists its
+    // children itself, the leading views first and then the rest in subview order, each child a container of its own.
+    // Inside each child UIKit's own order is kept, as when this whole container was opted out
+    // (`accessibilityUsesViewElements`), so the history and the navigation bar read as they did. A child that is a
+    // plain view rather than a node's (the inline search results) is on ASDK's collector, as on other screens.
+    override var accessibilityElements: [Any]? {
+        get {
+            guard self.isNodeLoaded else {
+                return nil
+            }
+            let subviews = self.view.subviews.filter { subview in
+                return !subview.isHidden && subview.alpha >= 0.01 && !subview.accessibilityElementsHidden
+            }
+            var elements: [UIView] = []
+            for leadingView in self.accessibilityLeadingViews() {
+                if subviews.contains(where: { $0 === leadingView }) && !elements.contains(where: { $0 === leadingView }) {
+                    elements.append(leadingView)
+                }
+            }
+            for subview in subviews {
+                if !elements.contains(where: { $0 === subview }) {
+                    elements.append(subview)
+                }
+            }
+            for element in elements {
+                // Children are added and replaced in many places (panels, placeholders, the empty state), so the flag
+                // is set here, where VoiceOver asks, before it asks the child.
+                if let node = element.asyncdisplaykit_node, !node.accessibilityUsesViewElements {
+                    node.accessibilityUsesViewElements = true
+                }
+            }
+            return elements
+        } set(value) {
+        }
     }
 }
 
@@ -1146,14 +1188,28 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
         self.addSubnode(self.wrappingNode)
         self.wrappingNode.contentNode.addSubnode(self.contentContainerNode)
-        // VoiceOver: this container holds the history, the navigation bar and its accessory panels, which all start at
-        // the top of the screen, so ASDK's frame-sorted collector reads the navigation bar after the history. Keep
-        // UIKit's own order here until the chat screen gets its own VoiceOver pass.
-        self.contentContainerNode.accessibilityUsesViewElements = true
+        // VoiceOver: the navigation bar (name, status, profile button, pinned message) first, then the topics panel,
+        // then the history and the rest (`ChatNodeContainer.accessibilityElements`).
+        self.contentContainerNode.accessibilityLeadingViews = { [weak self] in
+            guard let self else {
+                return []
+            }
+            var views: [UIView] = []
+            if let navigationBar = self.navigationBar, navigationBar.isNodeLoaded {
+                views.append(navigationBar.view)
+            }
+            if self.floatingTopicsPanelContainer.isNodeLoaded {
+                views.append(self.floatingTopicsPanelContainer.view)
+            }
+            return views
+        }
         if self.ownsBackgroundNode {
             self.contentContainerNode.contentNode.addSubnode(self.backgroundNode)
         }
         self.contentContainerNode.contentNode.addSubnode(self.historyNodeContainer)
+        // UIKit's own order inside the history, as `ChatNodeContainer` lists it; set here too, not only when VoiceOver
+        // first asks the container, so that touch exploration, which can reach a message first, finds it as well.
+        self.historyNodeContainer.accessibilityUsesViewElements = true
         
         self.contentContainerNode.contentNode.addSubnode(self.messageTransitionNode)
         
@@ -1161,6 +1217,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         if let navigationBar = self.navigationBar {
             self.contentContainerNode.contentNode.addSubnode(navigationBar)
+            navigationBar.accessibilityUsesViewElements = true
         }
         self.updateNavigationBarPassthroughTouches()
         
@@ -1697,9 +1754,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     containerNode.addSubnode(self.backgroundNode)
                 }
                 containerNode.addSubnode(self.historyNodeContainer)
+                // Outside `contentContainerNode` the history is on ASDK's collector, as it was before the chat's order.
+                self.historyNodeContainer.accessibilityUsesViewElements = false
                 self.contentContainerNode.isHidden = true
                 if let restrictedNode = self.restrictedNode {
                     containerNode.addSubnode(restrictedNode)
+                    restrictedNode.accessibilityUsesViewElements = false
                 }
                 self.containerNode = containerNode
                 self.scrollContainerNode?.addSubnode(containerNode)
@@ -1740,6 +1800,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 } else {
                     self.contentContainerNode.contentNode.insertSubnode(self.historyNodeContainer, at: 0)
                 }
+                self.historyNodeContainer.accessibilityUsesViewElements = true
                 if let restrictedNode = self.restrictedNode {
                     self.contentContainerNode.contentNode.insertSubnode(restrictedNode, aboveSubnode: self.historyNodeContainer)
                 }

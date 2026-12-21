@@ -1020,6 +1020,10 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             guard let self, !self.isTracking else { return }
             self.didEndScrolling?(true)
         }
+        
+        self.accessibilityFocusObserver = NotificationCenter.default.addObserver(forName: UIAccessibility.elementFocusedNotification, object: nil, queue: .main, using: { [weak self] notification in
+            self?.accessibilityElementFocused(notification.userInfo?[UIAccessibility.focusedElementUserInfoKey])
+        })
     }
 
     deinit {
@@ -1027,6 +1031,9 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // backend is still wasted work on the main run loop.
         self.headerFlashTimer?.invalidate()
         self.stackedHeaderFlashTimer?.invalidate()
+        if let accessibilityFocusObserver = self.accessibilityFocusObserver {
+            NotificationCenter.default.removeObserver(accessibilityFocusObserver)
+        }
     }
 
     override func layout() {
@@ -1849,13 +1856,65 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     // of a loaded row, currentSize/currentInsets): VoiceOver focused a row, so it comes into view with the next row in the
     // direction of travel showing at the edge, which VoiceOver's next swipe can then reach.
     private var lastAccessibilityFocusedIndex: Int?
+    private var lastAccessibilityFocusForward = true
     private weak var lastAccessibilityFocusedNode: ListViewItemNode?
+    private var accessibilityFocusObserver: NSObjectProtocol?
+
+    // VoiceOver focused any element (its focus notification). Only a message's own element and an `AccessibilityAreaNode`
+    // tell their row (`accessibilityElementDidBecomeFocused`); a button inside a message (Share, a reaction, an inline
+    // keyboard button, a file's button, a poll option) told nobody, so the list stayed where it was, and when that
+    // element was the last one in view VoiceOver's next swipe found nothing further and stopped: the three-finger
+    // scroll was the only way on. Any element inside one of this list's loaded rows now scrolls the row in, as the
+    // message's own element does.
+    private func accessibilityElementFocused(_ element: Any?) {
+        guard let element, self.isNodeLoaded, self.view.window != nil else {
+            return
+        }
+        var view: UIView?
+        var focusedFrame: CGRect?
+        if let elementView = element as? UIView {
+            view = elementView
+            focusedFrame = elementView.convert(elementView.bounds, to: nil)
+        } else if let accessibilityElement = element as? UIAccessibilityElement {
+            var container: Any? = accessibilityElement.accessibilityContainer
+            while let current = container, view == nil {
+                if let currentView = current as? UIView {
+                    view = currentView
+                } else if let currentElement = current as? UIAccessibilityElement {
+                    container = currentElement.accessibilityContainer
+                } else {
+                    break
+                }
+            }
+            if let window = view?.window {
+                focusedFrame = window.convert(accessibilityElement.accessibilityFrame, from: window.screen.coordinateSpace)
+            }
+        }
+        while let current = view {
+            if current === self.view {
+                return
+            }
+            if let itemNode = current.asyncdisplaykit_node as? ListViewItemNode, self.loadedIndex(of: itemNode) != nil {
+                self.accessibilityItemNodeDidBecomeFocused(itemNode, focusedFrame: focusedFrame)
+                return
+            }
+            view = current.superview
+        }
+    }
 
     func accessibilityItemNodeDidBecomeFocused(_ node: ListViewItemNode, focusedFrame: CGRect?) {
         guard let index = self.loadedIndex(of: node), let frame = self.loadedFrame(of: node) else {
             return
         }
-        let forward = self.lastAccessibilityFocusedIndex.flatMap({ index >= $0 }) ?? true
+        // Moving between elements of one row (the message, then its buttons) keeps the direction VoiceOver was
+        // going; the same row reported twice (its element and the focus notification) must not turn it around.
+        let forward: Bool
+        if let lastIndex = self.lastAccessibilityFocusedIndex {
+            forward = index == lastIndex ? self.lastAccessibilityFocusForward : index > lastIndex
+        } else {
+            forward = true
+        }
+        self.lastAccessibilityFocusForward = forward
         self.lastAccessibilityFocusedIndex = index
         self.lastAccessibilityFocusedNode = node
         guard let position = listViewAccessibilityFocusScrollPosition(
