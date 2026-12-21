@@ -333,6 +333,13 @@ with the messages behind the translucent bar. The history and navigation bar are
 exploration finds them flagged too; in the overlay chat mode the history leaves the container and goes back to the
 collector, as before. Not yet checked on a device or simulator.
 
+**2026-12-21: swipe in a chat, any element.** Reported on a device: the swipe through a chat still stopped and needed a
+three-finger scroll. The list-swipe fix below scrolled only when a message's own element (or an
+`AccessibilityAreaNode`) was focused; a button inside a message (Share, a reaction, an inline keyboard button, a file's
+or poll's buttons) told no one. `CoreListChatHistoryBackend` now also listens to VoiceOver's focus notification and
+scrolls in the row of any focused element inside it, with that element's frame; the same row reported twice keeps the
+direction of travel (it used to count as forward). Not yet checked on a device.
+
 ## Chat VoiceOver (issue #166, 2026-11-05)
 
 Checked on the iPhone 18 Pro simulator (a real account: looked only; nothing selected, sent or forwarded), launched with
